@@ -3,10 +3,16 @@ package ar.edu.um.prog2.turnosyreservas.availability.infrastructure.external.cat
 import static ar.edu.um.prog2.turnosyreservas.security.SecurityUtils.AUTHORITIES_CLAIM;
 import static ar.edu.um.prog2.turnosyreservas.security.SecurityUtils.JWT_ALGORITHM;
 
+import ar.edu.um.prog2.turnosyreservas.availability.domain.model.ProfessionalCategory;
 import ar.edu.um.prog2.turnosyreservas.availability.domain.model.ProfessionalInfo;
+import ar.edu.um.prog2.turnosyreservas.availability.domain.model.ProfessionalListItem;
 import ar.edu.um.prog2.turnosyreservas.availability.domain.model.ScheduleSlot;
+import ar.edu.um.prog2.turnosyreservas.availability.domain.model.WeeklyScheduleListItem;
 import ar.edu.um.prog2.turnosyreservas.availability.domain.port.out.CatalogServiceClient;
+import ar.edu.um.prog2.turnosyreservas.availability.infrastructure.external.catalog.dto.ProfessionalCategoryResponseDTO;
+import ar.edu.um.prog2.turnosyreservas.availability.infrastructure.external.catalog.dto.ProfessionalListItemResponseDTO;
 import ar.edu.um.prog2.turnosyreservas.availability.infrastructure.external.catalog.dto.ProfessionalResponseDTO;
+import ar.edu.um.prog2.turnosyreservas.availability.infrastructure.external.catalog.dto.WeeklyScheduleListItemResponseDTO;
 import ar.edu.um.prog2.turnosyreservas.availability.infrastructure.external.catalog.dto.WeeklyScheduleResponseDTO;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -49,7 +55,7 @@ public class CatalogServiceRestAdapter implements CatalogServiceClient {
             .issuedAt(now)
             .expiresAt(now.plus(5, ChronoUnit.MINUTES))
             .subject("turnosyreservas-service")
-            .claim(AUTHORITIES_CLAIM, "ROLE_USER")
+            .claim(AUTHORITIES_CLAIM, "ROLE_SERVICE")
             .build();
         return jwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(JWT_ALGORITHM).build(), claims)).getTokenValue();
     }
@@ -105,6 +111,93 @@ public class CatalogServiceRestAdapter implements CatalogServiceClient {
             LOG.error("Error fetching weekly schedules for professional {} on {}: {}", professionalId, date, e.getMessage());
             return List.of();
         }
+    }
+
+    @Override
+    public List<ProfessionalListItem> listProfessionals(int page, int size, String sort) {
+        ProfessionalListItemResponseDTO[] response = restClient
+            .get()
+            .uri(uriBuilder -> buildPagedUri(uriBuilder, "/api/professionals", page, size, sort, "eagerload", "true"))
+            .header("Authorization", "Bearer " + mintServiceToken())
+            .retrieve()
+            .body(ProfessionalListItemResponseDTO[].class);
+
+        if (response == null) return List.of();
+        return Arrays.stream(response).map(this::toProfessionalListItem).toList();
+    }
+
+    @Override
+    public List<ProfessionalCategory> listCategories(int page, int size, String sort) {
+        ProfessionalCategoryResponseDTO[] response = restClient
+            .get()
+            .uri(uriBuilder -> buildPagedUri(uriBuilder, "/api/professional-categories", page, size, sort, null, null))
+            .header("Authorization", "Bearer " + mintServiceToken())
+            .retrieve()
+            .body(ProfessionalCategoryResponseDTO[].class);
+
+        if (response == null) return List.of();
+        return Arrays.stream(response).map(this::toProfessionalCategory).toList();
+    }
+
+    @Override
+    public List<WeeklyScheduleListItem> listWeeklySchedules(int page, int size, String sort) {
+        WeeklyScheduleListItemResponseDTO[] response = restClient
+            .get()
+            .uri(uriBuilder -> buildPagedUri(uriBuilder, "/api/weekly-schedules", page, size, sort, "eagerload", "true"))
+            .header("Authorization", "Bearer " + mintServiceToken())
+            .retrieve()
+            .body(WeeklyScheduleListItemResponseDTO[].class);
+
+        if (response == null) return List.of();
+        return Arrays.stream(response).map(this::toWeeklyScheduleListItem).toList();
+    }
+
+    private java.net.URI buildPagedUri(
+        org.springframework.web.util.UriBuilder uriBuilder,
+        String path,
+        int page,
+        int size,
+        String sort,
+        String extraParamName,
+        String extraParamValue
+    ) {
+        uriBuilder.path(path).queryParam("page", page).queryParam("size", size);
+        if (sort != null && !sort.isBlank()) {
+            uriBuilder.queryParam("sort", sort);
+        }
+        if (extraParamName != null) {
+            uriBuilder.queryParam(extraParamName, extraParamValue);
+        }
+        return uriBuilder.build();
+    }
+
+    private ProfessionalCategory toProfessionalCategory(ProfessionalCategoryResponseDTO dto) {
+        if (dto == null) return null;
+        return new ProfessionalCategory(dto.id(), dto.name(), dto.description(), dto.enabled(), dto.updatedAt());
+    }
+
+    private ProfessionalListItem toProfessionalListItem(ProfessionalListItemResponseDTO dto) {
+        if (dto == null) return null;
+        return new ProfessionalListItem(
+            dto.id(),
+            dto.firstName(),
+            dto.lastName(),
+            dto.enabled(),
+            dto.updatedAt(),
+            toProfessionalCategory(dto.category())
+        );
+    }
+
+    private WeeklyScheduleListItem toWeeklyScheduleListItem(WeeklyScheduleListItemResponseDTO dto) {
+        return new WeeklyScheduleListItem(
+            dto.id(),
+            dto.dayOfWeek(),
+            dto.startTime(),
+            dto.endTime(),
+            dto.slotDurationMinutes(),
+            dto.enabled(),
+            toProfessionalListItem(dto.professional())
+        );
     }
 
     private List<ScheduleSlot> generateSlots(WeeklyScheduleResponseDTO schedule) {
